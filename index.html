@@ -1,0 +1,1486 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Van Rooij Bouwsoftware — Demo</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  :root {
+    --vr-black:  #0e0e0e;
+    --vr-yellow: #f2b900;
+    --vr-yellow-h:#e0a900;
+    --vr-bg:     #f5f5f3;
+    --vr-line:   #e5e5e2;
+    --vr-text:   #1c1c1c;
+  }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; background: var(--vr-bg); color: var(--vr-text); }
+  .btn-primary { background: var(--vr-black); color: #fff; }
+  .btn-primary:hover { background: #000; }
+  .btn-accent { background: var(--vr-yellow); color: var(--vr-black); font-weight: 600; }
+  .btn-accent:hover { background: var(--vr-yellow-h); }
+  .tab-active { background: var(--vr-black); color: var(--vr-yellow); }
+  .badge-concept   { background:#e5e7eb; color:#374151; }
+  .badge-verzonden { background:#fef9c3; color:#854d0e; }
+  .badge-akkoord   { background:#dcfce7; color:#166534; }
+  .badge-betaald   { background:#dcfce7; color:#166534; }
+  .badge-openstaand{ background:#fef3c7; color:#92400e; }
+  .badge-vervallen { background:#fee2e2; color:#b91c1c; }
+  .input-cell { width: 100%; padding: 0.4rem 0.5rem; border: 1px solid var(--vr-line); border-radius: 4px; background:#fff; }
+  .input-cell:focus { outline: 2px solid var(--vr-yellow); outline-offset:-1px; }
+  .doc-page {
+    background:#fff; box-shadow: 0 4px 16px rgba(0,0,0,.1); margin: 0 auto;
+    width: 210mm; min-height: 297mm; padding: 20mm; position:relative;
+  }
+  @media print {
+    body { background: #fff; }
+    .no-print { display: none !important; }
+    .doc-page { box-shadow: none; margin:0; width:auto; padding: 15mm; min-height:auto; page-break-after: always; }
+    .doc-page:last-child { page-break-after: auto; }
+  }
+  .dot-online { display:inline-block; width:8px; height:8px; border-radius:50%; background:#16a34a; box-shadow:0 0 0 3px rgba(22,163,74,.2); }
+  .dot-offline{ display:inline-block; width:8px; height:8px; border-radius:50%; background:#dc2626; }
+  #sign-canvas { background:#fff; border:1px dashed #999; border-radius:6px; cursor:crosshair; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+/* ============================================================
+   Van Rooij Bouwsoftware — interactieve demo
+   ============================================================ */
+
+const LOGO_URL = 'vanrooij_logo.png';
+
+function LOGO(height = 56) {
+  return `<img src="${LOGO_URL}" alt="Van Rooij Bouwbedrijf B.V." style="height:${height}px; width:auto; display:block;"/>`;
+}
+
+// --------------- STATE --------------------------------------
+const KEY = 'vanrooij_demo_v3';
+
+const DEFAULT_SETTINGS = {
+  bedrijf: {
+    naam: 'Van Rooij Bouwbedrijf B.V.',
+    adres: 'Voorbeeldstraat 1',
+    pcplaats: '5670 AA Nuenen',
+    kvk: '12345678',
+    btw: 'NL001234567B01',
+    email: 'info@vanrooijbouw.nl',
+    telefoon: '040 - 123 45 67',
+    iban: 'NL83 RABO 0109101057',
+    plaats: 'Nuenen',
+  },
+  uurprijs: 69,
+  btwRates: { laag: 0.09, hoog: 0.21 },
+  regelsPerPagina: 25,
+  offerteTekst: 'Offerte is 30 dagen geldig',
+  factuurTekst: 'Betalingsconditie: Netto binnen 14 dagen na factuurdatum o.v.v. van factuurnummer.',
+  kolomOfferte: 'Prijs',
+  kolomFactuur: 'Bedrag',
+  mail: {
+    actief: true,
+    provider: 'Postmark (SMTP)',
+    smtp: 'smtp.postmarkapp.com',
+    poort: 587,
+    afzenderNaam: 'Van Rooij Bouwbedrijf B.V.',
+    afzenderEmail: 'offertes@vanrooijbouw.nl',
+    bcc: 'archief@vanrooijbouw.nl',
+    lastSync: '21-05-2026 09:14',
+    sendStatus: 'OK',
+    templateOfferte: 'Beste {klant},\n\nHierbij ontvangt u onze offerte voor "{onderwerp}" met kenmerk {nummer}.\nHet totaalbedrag is {totaal} incl. BTW.\n\nU kunt de offerte digitaal akkoord geven via de link onderaan deze mail.\n\nMet vriendelijke groet,\n{bedrijf}',
+    templateFactuur: 'Beste {klant},\n\nHierbij ontvangt u onze factuur {nummer} voor "{onderwerp}".\nHet totaalbedrag is {totaal} incl. BTW.\n\n{betaling}\nIBAN: {iban}\n\nMet vriendelijke groet,\n{bedrijf}',
+    templateHerinnering: 'Beste {klant},\n\nUit onze administratie blijkt dat factuur {nummer} (vervaldatum {vervaldatum}) nog niet is voldaan.\nMag ik u vragen het bedrag van {totaal} alsnog over te maken op {iban} o.v.v. {nummer}?\n\nMet vriendelijke groet,\n{bedrijf}',
+  },
+};
+
+const DEMO_KLANTEN = [
+  { id: 'k1', naam: 'Familie Steenbakkers', contact: 'Mevr. J. Steenbakkers', adres: 'Leeuwenborchweide 56', pcplaats: '5707 AB Helmond', email: 'fam.steenbakkers@example.nl', telefoon: '06-12345678', sinds: '2024-09-12', opmerkingen: 'Voorkeurscontact via WhatsApp. Echtgenoot werkt overdag.' },
+  { id: 'k2', naam: 'Familie de Vries',      contact: 'Hr. P. de Vries',      adres: 'Lindenlaan 12',         pcplaats: '5673 BC Nuenen',  email: 'devries@example.nl',           telefoon: '06-87654321', sinds: '2023-02-01', opmerkingen: 'Reageert snel. Heeft eerder dakkapel laten plaatsen.' },
+  { id: 'k3', naam: 'BV Janssen Holding',    contact: 'Hr. M. Janssen',       adres: 'Industrieweg 8',        pcplaats: '5710 CD Someren', email: 'admin@janssen-bv.nl',          telefoon: '0492-555111', sinds: '2021-06-18', opmerkingen: 'Zakelijke klant — facturen via debiteuren@janssen-bv.nl.' },
+];
+
+const DEMO_PROJECT_REGELS = [
+  { omschrijving: 'Grondwerk voor vloer en vorstrand', aantal:1, inkoop:600, verkoop:775, btw:0.21, uren:1 },
+  { omschrijving: 'Stempelwerk en bestaande stalen balk verwijderen', aantal:1, inkoop:0, verkoop:45, btw:0.21, uren:8 },
+  { omschrijving: 'Aanbrengen staal (dagprijs)\n-1 stuks onderligger HE200B\n-1 stuks kolom HE200B\n-1 stuks bovenligger HE200B met aangelaste strip 300/8', aantal:1, inkoop:3440, verkoop:4345, btw:0.21, uren:0 },
+  { omschrijving: 'Huren liftje t.b.v. montage stalen balk', aantal:1, inkoop:0, verkoop:150, btw:0.21, uren:0 },
+  { omschrijving: 'Aanwerken staal (geen afwerking)', aantal:1, inkoop:0, verkoop:0, btw:0.21, uren:12 },
+  { omschrijving: 'Dichtstorten vloer met beton (uitgaande dat er geen stekken gekoppeld hoeven te worden).', aantal:1, inkoop:60, verkoop:113, btw:0.21, uren:8 },
+  { omschrijving: 'Storten vorstrand en vloer incl. EPS-isolatie (aannamen — geen constructieve gegevens aanwezig).', aantal:1, inkoop:350, verkoop:550, btw:0.21, uren:16 },
+  { omschrijving: 'Leveren en aanbrengen houten kozijn t.p.v. erker (uitgaande van behoud overstek/plafond). Excl. sloopwerk.', aantal:1, inkoop:2174, verkoop:2657.5, btw:0.21, uren:24 },
+  { omschrijving: 'Hoeken bij kozijnen afwerken met garantieplaat', aantal:1, inkoop:0, verkoop:150, btw:0.21, uren:6 },
+  { omschrijving: 'Leveren en aanbrengen HR++ beglazing', aantal:1, inkoop:1350, verkoop:1815, btw:0.21, uren:0 },
+  { omschrijving: 'Kozijn zetten onder trapkast incl. hooggraad-deur, excl. bovenpaneel', aantal:1, inkoop:250, verkoop:350, btw:0.21, uren:7.71 },
+];
+
+const DEMO_OPMERKINGEN = [
+  'Geen afwerkingen opgenomen',
+  'Geen schilderwerk opgenomen',
+  'Geen sloopwerk en/of zaagwerk opgenomen',
+  'Geen aanheelwerk aan de buitengevels opgenomen',
+  'Alle niet genoemde onderdelen zijn niet opgenomen in deze offerte',
+  'Staal en glas zijn dagprijzen',
+];
+
+let state = loadState();
+
+function loadState() {
+  const raw = localStorage.getItem(KEY);
+  if (raw) { try { return JSON.parse(raw); } catch(e) {} }
+  const s = {
+    user: null,
+    settings: structuredClone(DEFAULT_SETTINGS),
+    klanten: structuredClone(DEMO_KLANTEN),
+    projecten: [
+      {
+        id: 'p1', nummer: '2026-023', klantId: 'k1', onderwerp: 'Verbouwing begane grond',
+        offerteDatum: '2026-04-14', factuurDatum: '', status: 'Offerte verzonden',
+        regels: structuredClone(DEMO_PROJECT_REGELS),
+        opmerkingen: structuredClone(DEMO_OPMERKINGEN),
+        offerte: { verzonden: '2026-04-14', ondertekend: null, ondertekendDoor: null, mailLog: [{ts:'2026-04-14 10:42', to:'fam.steenbakkers@example.nl', subject:'Offerte 2026-023 — Verbouwing begane grond', status:'verzonden'}] },
+        factuur: { verzonden: null, betaald: null, mailLog: [] },
+      },
+      {
+        id: 'p2', nummer: '2026-022', klantId: 'k2', onderwerp: 'Plaatsen dakkapel',
+        offerteDatum: '2026-03-28', factuurDatum: '2026-05-02', status: 'Factuur openstaand',
+        regels: [
+          { omschrijving:'Dakkapel prefab leveren en plaatsen', aantal:1, inkoop:4200, verkoop:5650, btw:0.21, uren:14 },
+          { omschrijving:'Loodaansluiting en afwerken', aantal:1, inkoop:120, verkoop:280, btw:0.21, uren:6 },
+          { omschrijving:'Kraanhuur halve dag', aantal:1, inkoop:380, verkoop:520, btw:0.21, uren:0 },
+        ],
+        opmerkingen: ['Excl. binnenafwerking','Excl. elektra'],
+        offerte:{verzonden:'2026-03-28', ondertekend:'2026-03-30 14:22', ondertekendDoor:'P. de Vries', mailLog:[{ts:'2026-03-28 09:12', to:'devries@example.nl', subject:'Offerte 2026-022', status:'verzonden'}]},
+        factuur:{verzonden:'2026-05-02', betaald:null, mailLog:[{ts:'2026-05-02 11:30', to:'devries@example.nl', subject:'Factuur 2026-022', status:'verzonden'}]}
+      },
+      {
+        id: 'p3', nummer: '2026-019', klantId: 'k3', onderwerp: 'Onderhoud bedrijfshal',
+        offerteDatum: '2026-02-10', factuurDatum: '2026-03-15', status: 'Betaald',
+        regels: [
+          { omschrijving:'Schilderwerk staalconstructie', aantal:1, inkoop:850, verkoop:1350, btw:0.21, uren:24 },
+          { omschrijving:'Vervangen 3x dakplaat', aantal:3, inkoop:240, verkoop:380, btw:0.21, uren:5 },
+        ],
+        opmerkingen:[],
+        offerte:{verzonden:'2026-02-10', ondertekend:'2026-02-12 09:00', ondertekendDoor:'M. Janssen', mailLog:[{ts:'2026-02-10', to:'admin@janssen-bv.nl', subject:'Offerte 2026-019', status:'verzonden'}]},
+        factuur:{verzonden:'2026-03-15', betaald:'2026-03-22', mailLog:[{ts:'2026-03-15', to:'debiteuren@janssen-bv.nl', subject:'Factuur 2026-019', status:'verzonden'}]}
+      },
+      {
+        id: 'p4', nummer: '2025-104', klantId: 'k2', onderwerp: 'Voorbereiding badkamerverbouwing',
+        offerteDatum: '2025-11-20', factuurDatum: '2025-12-08', status: 'Betaald',
+        regels: [
+          { omschrijving:'Sloopwerk badkamer', aantal:1, inkoop:200, verkoop:650, btw:0.21, uren:14 },
+          { omschrijving:'Afvoer puin en aansluitwerk', aantal:1, inkoop:340, verkoop:520, btw:0.21, uren:4 },
+        ],
+        opmerkingen:['Excl. tegelwerk'],
+        offerte:{verzonden:'2025-11-20', ondertekend:'2025-11-22', ondertekendDoor:'P. de Vries', mailLog:[]},
+        factuur:{verzonden:'2025-12-08', betaald:'2025-12-15', mailLog:[]}
+      },
+    ],
+    currentView: 'login',
+    currentProjectId: null,
+    currentKlantId: null,
+    docView: 'offerte',
+  };
+  return s;
+}
+
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+
+function go(view, opts) {
+  state.currentView = view;
+  if (opts?.projectId !== undefined) state.currentProjectId = opts.projectId;
+  if (opts?.klantId !== undefined) state.currentKlantId = opts.klantId;
+  save();
+  render();
+}
+
+// --------------- HELPERS ------------------------------------
+const eur = n => '€ ' + (Number(n)||0).toLocaleString('nl-NL', {minimumFractionDigits:2, maximumFractionDigits:2});
+const today = () => new Date().toISOString().slice(0,10);
+const nlDate = iso => iso ? new Date(iso).toLocaleDateString('nl-NL', {day:'2-digit', month:'long', year:'numeric'}) : '';
+
+function regelExBtw(r, uurprijs) {
+  const aantal = +r.aantal||0, verkoop = +r.verkoop||0, uren = +r.uren||0;
+  return aantal * verkoop + uren * uurprijs;
+}
+function regelIncBtw(r, uurprijs) {
+  const aantal = +r.aantal||0, verkoop = +r.verkoop||0, uren = +r.uren||0, btw = +r.btw||0;
+  return aantal * (uren * uurprijs + verkoop) * (1 + btw);
+}
+function regelWinst(r) { return ((+r.verkoop||0) - (+r.inkoop||0)) * (+r.aantal||0); }
+function projectTotalen(p) {
+  const u = state.settings.uurprijs;
+  let sub=0, totaalInc=0, btw9=0, btw21=0, urenTot=0, winstTot=0;
+  for (const r of p.regels) {
+    const ex = regelExBtw(r,u), inc = regelIncBtw(r,u);
+    sub += ex; totaalInc += inc;
+    if (Math.abs((+r.btw||0) - 0.09) < 0.001) btw9 += (inc-ex);
+    else btw21 += (inc-ex);
+    urenTot += +r.uren||0;
+    winstTot += regelWinst(r);
+  }
+  return { sub, btw9, btw21, totaalInc, urenTot, winstTot, btwTotaal: btw9+btw21 };
+}
+function klantOf(p) { return state.klanten.find(k => k.id === p.klantId) || {}; }
+function projectenVanKlant(kid) { return state.projecten.filter(p => p.klantId === kid); }
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+
+// --------------- RENDER -------------------------------------
+function render() {
+  const el = document.getElementById('app');
+  let html = '';
+  // Publieke ondertekenpagina (geen sidebar)
+  if (state.currentView === 'sign') html = viewSignPublic();
+  else if (!state.user || state.currentView === 'login') html = viewLogin();
+  else html = `${viewSidebar()}<main class="ml-64 min-h-screen">${viewTopbar()}${routeMain()}</main>`;
+  el.innerHTML = html;
+  bindEvents();
+  bindSignCanvas();
+}
+
+function viewLogin() {
+  return `
+  <div class="min-h-screen flex items-center justify-center p-4" style="background:linear-gradient(135deg,#1a1a1a 0%,#2a2a2a 100%);">
+    <div class="bg-white rounded-xl shadow-2xl w-full max-w-md p-8">
+      <div class="mb-6 flex justify-center">${LOGO(70)}</div>
+      <h2 class="text-xl font-semibold mb-1" style="color:var(--vr-black)">Inloggen</h2>
+      <p class="text-sm text-slate-500 mb-5">Welkom terug. Log in om door te gaan.</p>
+      <label class="block text-sm font-medium mb-1">E-mailadres</label>
+      <input id="login-email" type="email" value="info@vanrooijbouw.nl" class="w-full p-2 border rounded mb-3" />
+      <label class="block text-sm font-medium mb-1">Wachtwoord</label>
+      <input id="login-pw" type="password" value="demo1234" class="w-full p-2 border rounded mb-4" />
+      <button id="login-btn" class="btn-accent w-full py-2.5 rounded">Inloggen</button>
+      <p class="text-xs text-slate-400 mt-4 text-center">Demo-omgeving — elk e-mailadres / wachtwoord werkt.</p>
+    </div>
+  </div>`;
+}
+
+function viewSidebar() {
+  const nav = [
+    { id:'dashboard',  label:'Dashboard' },
+    { id:'projecten',  label:'Projecten' },
+    { id:'klanten',    label:'Klanten' },
+    { id:'uren',       label:'Urenregistratie' },
+    { id:'mail',       label:'Mail & verzending' },
+    { id:'instellingen', label:'Instellingen' },
+  ];
+  const items = nav.map(n => {
+    const active = state.currentView === n.id
+      || (n.id==='projecten' && ['project','document'].includes(state.currentView))
+      || (n.id==='klanten' && state.currentView === 'klant');
+    return `<button data-nav="${n.id}" class="w-full text-left px-4 py-2.5 rounded ${active?'tab-active':'hover:bg-slate-100 text-slate-700'}">
+      ${n.label}
+    </button>`;
+  }).join('');
+  const mailDot = state.settings.mail.actief ? '<span class="dot-online"></span>' : '<span class="dot-offline"></span>';
+  return `
+  <aside class="no-print fixed left-0 top-0 bottom-0 w-64 bg-white border-r flex flex-col">
+    <div class="p-4 border-b">${LOGO(60)}</div>
+    <nav class="flex-1 p-3 space-y-1">${items}</nav>
+    <div class="px-4 py-3 border-t text-xs">
+      <div class="flex items-center gap-2 mb-1">${mailDot}<span class="font-medium">${state.settings.mail.actief?'Mail-koppeling actief':'Mail-koppeling offline'}</span></div>
+      <div class="text-slate-500 ml-4">${state.settings.mail.provider}</div>
+    </div>
+    <div class="p-4 border-t text-xs text-slate-500">
+      <div class="font-medium text-slate-700">${state.user?.naam || ''}</div>
+      <div>${state.user?.email || ''}</div>
+      <button data-action="logout" class="mt-2 text-slate-500 hover:text-slate-900 underline">Uitloggen</button>
+    </div>
+  </aside>`;
+}
+
+function viewTopbar() {
+  const titles = {
+    dashboard: 'Dashboard', projecten: 'Projecten', project: 'Project',
+    document: 'Document', klanten: 'Klanten', klant: 'Klantgegevens',
+    uren: 'Urenregistratie', mail: 'Mail & verzending', instellingen: 'Instellingen',
+  };
+  return `<header class="no-print bg-white border-b px-8 py-4 flex items-center justify-between">
+    <h2 class="text-xl font-semibold" style="color:var(--vr-black)">${titles[state.currentView]||''}</h2>
+    <div class="text-sm text-slate-500">${nlDate(today())}</div>
+  </header>`;
+}
+
+function routeMain() {
+  switch (state.currentView) {
+    case 'dashboard':    return viewDashboard();
+    case 'projecten':    return viewProjecten();
+    case 'project':      return viewProject();
+    case 'document':     return viewDocument();
+    case 'klanten':      return viewKlanten();
+    case 'klant':        return viewKlantDetail();
+    case 'uren':         return viewUren();
+    case 'mail':         return viewMail();
+    case 'instellingen': return viewInstellingen();
+    default:             return viewDashboard();
+  }
+}
+
+// --------------- DASHBOARD ----------------------------------
+function viewDashboard() {
+  const p = state.projecten;
+  const totOffertes = p.filter(x => x.status.startsWith('Offerte')).length;
+  const openFacturen = p.filter(x => x.status==='Factuur openstaand').length;
+  const omzet = p.filter(x => x.status==='Betaald').reduce((s,x)=>s+projectTotalen(x).sub,0);
+  const winst = p.filter(x => x.status==='Betaald').reduce((s,x)=>s+projectTotalen(x).winstTot,0);
+
+  const recent = p.slice(0,4).map(pr => {
+    const k = klantOf(pr); const t = projectTotalen(pr);
+    return `<tr class="border-t">
+      <td class="py-2 px-3"><button class="font-medium hover:underline" style="color:var(--vr-black)" data-project="${pr.id}">${pr.nummer}</button></td>
+      <td class="py-2 px-3"><button class="hover:underline" data-klant="${k.id}">${k.naam||''}</button></td>
+      <td class="py-2 px-3">${pr.onderwerp}</td>
+      <td class="py-2 px-3 text-right">${eur(t.totaalInc)}</td>
+      <td class="py-2 px-3"><span class="px-2 py-0.5 text-xs rounded-full ${badgeFor(pr.status)}">${pr.status}</span></td>
+    </tr>`;
+  }).join('');
+
+  const mailDotHtml = state.settings.mail.actief ? '<span class="dot-online"></span>' : '<span class="dot-offline"></span>';
+
+  return `<div class="p-8 space-y-6">
+    <div class="grid grid-cols-4 gap-4">
+      ${kpiCard('Offertes', totOffertes, 'lopend')}
+      ${kpiCard('Openstaande facturen', openFacturen, 'wacht op betaling')}
+      ${kpiCard('Omzet (betaald)', eur(omzet), 'YTD')}
+      ${kpiCard('Winst (betaald)', eur(winst), 'YTD')}
+    </div>
+
+    <div class="grid grid-cols-3 gap-4">
+      <div class="col-span-2 bg-white rounded-lg border p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-semibold">Recente projecten</h3>
+          <button data-nav="projecten" class="text-sm hover:underline" style="color:var(--vr-black)">Alles bekijken →</button>
+        </div>
+        <table class="w-full text-sm">
+          <thead class="text-slate-500 text-left">
+            <tr><th class="py-2 px-3">Nummer</th><th class="py-2 px-3">Klant</th><th class="py-2 px-3">Onderwerp</th><th class="py-2 px-3 text-right">Totaal</th><th class="py-2 px-3">Status</th></tr>
+          </thead>
+          <tbody>${recent}</tbody>
+        </table>
+      </div>
+
+      <div class="space-y-4">
+        <div class="bg-white rounded-lg border p-5">
+          <h3 class="font-semibold mb-3">Snel beginnen</h3>
+          <div class="space-y-2">
+            <button data-action="nieuw-project" class="btn-accent w-full py-2.5 rounded">Nieuw project / offerte</button>
+            <button data-nav="klanten" class="w-full py-2.5 rounded border font-medium hover:bg-slate-50">Klant toevoegen</button>
+            <button data-nav="uren" class="w-full py-2.5 rounded border font-medium hover:bg-slate-50">Uren registreren</button>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-lg border p-5">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-semibold">Mail-koppeling</h3>
+            <div class="flex items-center gap-2 text-xs">${mailDotHtml}<span class="text-slate-600">${state.settings.mail.actief?'Actief':'Offline'}</span></div>
+          </div>
+          <div class="text-xs text-slate-500 space-y-0.5">
+            <div>Provider: <strong class="text-slate-800">${state.settings.mail.provider}</strong></div>
+            <div>Afzender: ${state.settings.mail.afzenderEmail}</div>
+            <div>Laatste sync: ${state.settings.mail.lastSync}</div>
+          </div>
+          <button data-nav="mail" class="mt-3 text-sm hover:underline" style="color:var(--vr-black)">Mail-instellingen openen →</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-4">
+      <div class="bg-white rounded-lg border p-5">
+        <h3 class="font-semibold mb-3">Herinneringen</h3>
+        <div class="text-sm text-slate-600 space-y-2">
+          <div class="flex items-start gap-2"><span class="text-amber-500 font-bold mt-0.5">●</span><div><strong>Factuur 2026-022</strong> staat 19 dagen open · de Vries</div></div>
+          <div class="flex items-start gap-2"><span style="color:var(--vr-yellow)" class="font-bold mt-0.5">●</span><div><strong>Offerte 2026-023</strong> vervalt over 7 dagen · Steenbakkers</div></div>
+          <div class="flex items-start gap-2"><span class="text-green-600 font-bold mt-0.5">●</span><div><strong>2 offertes</strong> wachten op klant-ondertekening</div></div>
+        </div>
+      </div>
+      <div class="bg-white rounded-lg border p-5">
+        <h3 class="font-semibold mb-3">Laatste mailverzending</h3>
+        ${recenteMailLog()}
+      </div>
+    </div>
+  </div>`;
+}
+
+function recenteMailLog() {
+  const items = [];
+  state.projecten.forEach(p => {
+    (p.offerte?.mailLog||[]).forEach(m => items.push({...m, project:p.nummer, type:'Offerte'}));
+    (p.factuur?.mailLog||[]).forEach(m => items.push({...m, project:p.nummer, type:'Factuur'}));
+  });
+  items.sort((a,b)=> (b.ts||'').localeCompare(a.ts||''));
+  if (!items.length) return '<p class="text-sm text-slate-500">Nog geen verzendingen.</p>';
+  return `<div class="space-y-2 text-sm">
+    ${items.slice(0,5).map(m => `<div class="flex items-start gap-3 pb-2 border-b border-slate-100 last:border-0">
+      <span class="dot-online mt-1.5"></span>
+      <div class="flex-1">
+        <div><strong>${m.type} ${m.project}</strong> naar ${m.to}</div>
+        <div class="text-xs text-slate-500">${m.ts} · ${m.status}</div>
+      </div>
+    </div>`).join('')}
+  </div>`;
+}
+
+function kpiCard(label,val,sub){
+  return `<div class="bg-white rounded-lg border p-5" style="border-top:3px solid var(--vr-yellow)">
+    <div class="text-sm text-slate-500 mb-2">${label}</div>
+    <div class="text-2xl font-bold" style="color:var(--vr-black)">${val}</div>
+    <div class="text-xs text-slate-500 mt-1">${sub}</div>
+  </div>`;
+}
+
+function badgeFor(status){
+  if (status==='Betaald') return 'badge-betaald';
+  if (status==='Factuur openstaand') return 'badge-openstaand';
+  if (status==='Factuur vervallen') return 'badge-vervallen';
+  if (status==='Offerte akkoord') return 'badge-akkoord';
+  if (status==='Offerte verzonden') return 'badge-verzonden';
+  return 'badge-concept';
+}
+
+// --------------- PROJECTEN ----------------------------------
+function viewProjecten() {
+  const rows = state.projecten.map(p => {
+    const k = klantOf(p); const t = projectTotalen(p);
+    return `<tr class="border-t hover:bg-slate-50 cursor-pointer" data-project="${p.id}">
+      <td class="py-3 px-4 font-medium">${p.nummer}</td>
+      <td class="py-3 px-4">${k.naam||''}</td>
+      <td class="py-3 px-4">${p.onderwerp}</td>
+      <td class="py-3 px-4">${nlDate(p.offerteDatum)}</td>
+      <td class="py-3 px-4 text-right">${eur(t.totaalInc)}</td>
+      <td class="py-3 px-4"><span class="px-2 py-0.5 text-xs rounded-full ${badgeFor(p.status)}">${p.status}</span></td>
+    </tr>`;
+  }).join('');
+  return `<div class="p-8">
+    <div class="flex items-center justify-between mb-4">
+      <input type="text" placeholder="Zoeken op nummer, klant of onderwerp..." class="border rounded px-3 py-2 w-96" />
+      <button data-action="nieuw-project" class="btn-accent px-4 py-2 rounded">Nieuw project</button>
+    </div>
+    <div class="bg-white rounded-lg border overflow-hidden">
+      <table class="w-full text-sm">
+        <thead style="background:var(--vr-black); color:var(--vr-yellow)">
+          <tr>
+            <th class="py-2.5 px-4 text-left">Nummer</th>
+            <th class="py-2.5 px-4 text-left">Klant</th>
+            <th class="py-2.5 px-4 text-left">Onderwerp</th>
+            <th class="py-2.5 px-4 text-left">Offertedatum</th>
+            <th class="py-2.5 px-4 text-right">Totaal incl.</th>
+            <th class="py-2.5 px-4 text-left">Status</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+// --------------- PROJECT DETAIL -----------------------------
+function viewProject() {
+  const p = state.projecten.find(x => x.id === state.currentProjectId);
+  if (!p) return viewProjecten();
+  const k = klantOf(p);
+  const t = projectTotalen(p);
+
+  const regelRows = p.regels.map((r,i) => `
+    <tr class="border-t align-top">
+      <td class="py-2 px-2 text-center text-slate-500 text-xs">${i+1}</td>
+      <td class="py-2 px-2"><textarea data-regel="${i}" data-veld="omschrijving" rows="2" class="input-cell">${escapeHtml(r.omschrijving||'')}</textarea></td>
+      <td class="py-2 px-2"><input type="number" step="0.01" data-regel="${i}" data-veld="aantal"  value="${r.aantal||''}"  class="input-cell text-right"/></td>
+      <td class="py-2 px-2"><input type="number" step="0.01" data-regel="${i}" data-veld="inkoop"  value="${r.inkoop||''}"  class="input-cell text-right"/></td>
+      <td class="py-2 px-2"><input type="number" step="0.01" data-regel="${i}" data-veld="verkoop" value="${r.verkoop||''}" class="input-cell text-right"/></td>
+      <td class="py-2 px-2"><input type="number" step="0.25" data-regel="${i}" data-veld="uren"    value="${r.uren||''}"    class="input-cell text-right"/></td>
+      <td class="py-2 px-2">
+        <select data-regel="${i}" data-veld="btw" class="input-cell">
+          <option value="0.09" ${r.btw===0.09?'selected':''}>9%</option>
+          <option value="0.21" ${r.btw===0.21?'selected':''}>21%</option>
+          <option value="0"    ${r.btw===0?'selected':''}>0%</option>
+        </select>
+      </td>
+      <td class="py-2 px-2 text-right text-sm">${eur(regelExBtw(r,state.settings.uurprijs))}</td>
+      <td class="py-2 px-2 text-right text-sm font-medium">${eur(regelIncBtw(r,state.settings.uurprijs))}</td>
+      <td class="py-2 px-2 text-right text-sm ${regelWinst(r)<0?'text-red-600':'text-green-700'}">${eur(regelWinst(r))}</td>
+      <td class="py-2 px-2 text-center"><button data-action="del-regel" data-regel="${i}" class="text-red-500 hover:text-red-700">×</button></td>
+    </tr>
+  `).join('');
+
+  const opmerkingenLijst = p.opmerkingen.map((o,i) => `
+    <div class="flex items-center gap-2">
+      <input data-opm="${i}" class="flex-1 border rounded px-2 py-1 text-sm" value="${escapeHtml(o)}"/>
+      <button data-action="del-opm" data-opm="${i}" class="text-red-500">×</button>
+    </div>`).join('');
+
+  // Ondertekenstatus
+  const isOndertekend = !!p.offerte?.ondertekend;
+  const onderTeg = isOndertekend
+    ? `<div class="p-3 rounded text-sm" style="background:#dcfce7; border:1px solid #86efac; color:#166534;">
+         <strong>Akkoord ontvangen op ${p.offerte.ondertekend}</strong><br/>
+         Ondertekend door ${p.offerte.ondertekendDoor||'klant'}
+       </div>`
+    : `<div class="p-3 rounded text-sm" style="background:#fef9c3; border:1px solid #facc15; color:#854d0e;">
+         Nog niet ondertekend. Klant kan via mail-link digitaal akkoord geven.
+       </div>`;
+
+  // Mail historie
+  const allMails = [
+    ...(p.offerte?.mailLog||[]).map(m=>({...m, type:'Offerte'})),
+    ...(p.factuur?.mailLog||[]).map(m=>({...m, type:'Factuur'})),
+  ].sort((a,b)=>(b.ts||'').localeCompare(a.ts||''));
+  const mailLog = allMails.length
+    ? allMails.map(m=>`<div class="flex items-start gap-3 py-2 border-b border-slate-100 last:border-0 text-sm">
+        <span class="dot-online mt-1.5"></span>
+        <div class="flex-1">
+          <div><strong>${m.type}</strong> naar ${m.to}</div>
+          <div class="text-xs text-slate-500">${m.ts} · ${m.subject||''} · ${m.status}</div>
+        </div></div>`).join('')
+    : '<p class="text-sm text-slate-500">Nog geen mails verzonden voor dit project.</p>';
+
+  return `<div class="p-8 space-y-6">
+    <div class="flex items-center justify-between">
+      <div>
+        <button data-nav="projecten" class="text-sm text-slate-500 hover:text-slate-900">← Terug naar projecten</button>
+        <h2 class="text-2xl font-bold mt-1" style="color:var(--vr-black)">${p.nummer} — ${p.onderwerp}</h2>
+      </div>
+      <div class="flex gap-2">
+        <button data-action="open-offerte" class="px-4 py-2 rounded border font-medium hover:bg-slate-50">Offerte bekijken</button>
+        <button data-action="open-factuur" class="px-4 py-2 rounded border font-medium hover:bg-slate-50">Factuur bekijken</button>
+        <button data-action="mail-offerte" class="btn-accent px-4 py-2 rounded">Offerte mailen</button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-3 gap-4">
+      <div class="bg-white rounded-lg border p-5">
+        <h3 class="font-semibold mb-3">Klantgegevens</h3>
+        <label class="block text-xs text-slate-500 mb-1">Klant</label>
+        <select data-veld="klantId" class="w-full border rounded px-2 py-2 mb-3">
+          ${state.klanten.map(kl => `<option value="${kl.id}" ${kl.id===p.klantId?'selected':''}>${kl.naam}</option>`).join('')}
+        </select>
+        <div class="text-sm text-slate-600 mb-3">
+          <div>${k.adres||''}</div>
+          <div>${k.pcplaats||''}</div>
+          <div class="mt-2">${k.email||''} · ${k.telefoon||''}</div>
+        </div>
+        <button data-klant="${k.id}" class="text-sm hover:underline" style="color:var(--vr-black)">Klantkaart openen →</button>
+      </div>
+      <div class="bg-white rounded-lg border p-5">
+        <h3 class="font-semibold mb-3">Projectgegevens</h3>
+        <div class="grid grid-cols-2 gap-3 text-sm">
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">Kenmerk / Nummer</label>
+            <input data-veld="nummer" class="w-full border rounded px-2 py-2" value="${p.nummer}"/>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">Status</label>
+            <select data-veld="status" class="w-full border rounded px-2 py-2">
+              ${['Concept','Offerte verzonden','Offerte akkoord','Factuur openstaand','Factuur vervallen','Betaald'].map(s=>`<option ${s===p.status?'selected':''}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <div class="col-span-2">
+            <label class="block text-xs text-slate-500 mb-1">Onderwerp</label>
+            <input data-veld="onderwerp" class="w-full border rounded px-2 py-2" value="${escapeHtml(p.onderwerp)}"/>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">Offertedatum</label>
+            <input type="date" data-veld="offerteDatum" class="w-full border rounded px-2 py-2" value="${p.offerteDatum||''}"/>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">Factuurdatum</label>
+            <input type="date" data-veld="factuurDatum" class="w-full border rounded px-2 py-2" value="${p.factuurDatum||''}"/>
+          </div>
+        </div>
+      </div>
+      <div class="bg-white rounded-lg border p-5">
+        <h3 class="font-semibold mb-3">Digitaal akkoord</h3>
+        ${onderTeg}
+        ${!isOndertekend ? `
+          <div class="mt-3 space-y-2">
+            <button data-action="copy-sign-link" class="w-full py-2 rounded border text-sm font-medium hover:bg-slate-50">Akkoord-link kopiëren</button>
+            <button data-action="open-sign" class="w-full py-2 rounded text-sm font-medium" style="background:var(--vr-black); color:var(--vr-yellow);">Klant-akkoordpagina openen</button>
+          </div>
+          <p class="text-xs text-slate-500 mt-3">De klant ontvangt deze link in de offerte-mail en kan met één klik digitaal ondertekenen.</p>
+        ` : ''}
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg border">
+      <div class="p-5 flex items-center justify-between">
+        <h3 class="font-semibold">Regels (omschrijving · materialen · uren)</h3>
+        <button data-action="add-regel" class="btn-accent px-3 py-1.5 rounded text-sm">+ Regel toevoegen</button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead style="background:var(--vr-black); color:var(--vr-yellow)" class="text-left">
+            <tr>
+              <th class="py-2 px-2 w-8 text-center">#</th>
+              <th class="py-2 px-2">Omschrijving</th>
+              <th class="py-2 px-2 w-20">Aantal</th>
+              <th class="py-2 px-2 w-24">Inkoop</th>
+              <th class="py-2 px-2 w-24">Verkoop</th>
+              <th class="py-2 px-2 w-20">Uren</th>
+              <th class="py-2 px-2 w-20">BTW</th>
+              <th class="py-2 px-2 w-28 text-right">Ex BTW</th>
+              <th class="py-2 px-2 w-28 text-right">Inc BTW</th>
+              <th class="py-2 px-2 w-24 text-right">Winst</th>
+              <th class="py-2 px-2 w-8"></th>
+            </tr>
+          </thead>
+          <tbody>${regelRows}</tbody>
+        </table>
+      </div>
+      <div class="p-5 grid grid-cols-4 gap-6 text-sm border-t" style="background:#fafaf7">
+        <div>
+          <div class="text-slate-500">Subtotaal excl. BTW</div>
+          <div class="text-lg font-bold">${eur(t.sub)}</div>
+        </div>
+        <div>
+          <div class="text-slate-500">BTW (9% / 21%)</div>
+          <div class="text-lg font-bold">${eur(t.btw9)} / ${eur(t.btw21)}</div>
+        </div>
+        <div>
+          <div class="text-slate-500">Totaal incl. BTW</div>
+          <div class="text-lg font-bold" style="color:var(--vr-black)">${eur(t.totaalInc)}</div>
+        </div>
+        <div>
+          <div class="text-slate-500">Uren · Winst</div>
+          <div class="text-lg font-bold">${t.urenTot.toFixed(2)} u · <span class="${t.winstTot<0?'text-red-600':'text-green-700'}">${eur(t.winstTot)}</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-4">
+      <div class="bg-white rounded-lg border p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-semibold">Opmerkingen (op offerte/factuur)</h3>
+          <button data-action="add-opm" class="btn-accent px-3 py-1.5 rounded text-sm">+ Opmerking</button>
+        </div>
+        <div class="space-y-2">${opmerkingenLijst || '<p class="text-sm text-slate-500">Nog geen opmerkingen.</p>'}</div>
+      </div>
+      <div class="bg-white rounded-lg border p-5">
+        <h3 class="font-semibold mb-3">Mailgeschiedenis</h3>
+        ${mailLog}
+      </div>
+    </div>
+  </div>`;
+}
+
+// --------------- DOCUMENT (Offerte/Factuur preview) ---------
+function viewDocument() {
+  const p = state.projecten.find(x => x.id === state.currentProjectId);
+  if (!p) return viewProjecten();
+  const isOff = state.docView === 'offerte';
+  const k = klantOf(p);
+  const t = projectTotalen(p);
+  const titel = isOff ? 'Offerte' : 'Factuur';
+
+  const perPagina = state.settings.regelsPerPagina;
+  const pages = [];
+  for (let i=0; i<p.regels.length; i+=perPagina) pages.push(p.regels.slice(i,i+perPagina));
+  if (pages.length===0) pages.push([]);
+
+  const totalPages = pages.length;
+  const pageHtml = pages.map((regels, idx) => {
+    const isLaatste = idx === totalPages-1;
+    const regelsHtml = regels.map((r) => `
+      <tr>
+        <td style="padding:6px 6px; vertical-align:top; border-bottom:1px solid #f1f5f9; width:60%;">${escapeHtml(r.omschrijving||'').replace(/\n/g,'<br/>')}</td>
+        <td style="padding:6px 6px; text-align:right; vertical-align:top; border-bottom:1px solid #f1f5f9; width:15%;">${r.aantal||''}</td>
+        <td style="padding:6px 6px; text-align:right; vertical-align:top; border-bottom:1px solid #f1f5f9; width:25%;">${eur(regelExBtw(r,state.settings.uurprijs))}</td>
+      </tr>
+    `).join('');
+
+    const opmerkingenHtml = isLaatste && p.opmerkingen.length ? `
+      <div style="margin-top:24px; padding:16px; background:#fafaf7; border-left:4px solid var(--vr-yellow); border-radius:4px;">
+        <div style="font-weight:600; margin-bottom:8px;">OPMERKINGEN</div>
+        <ul style="margin:0; padding-left:20px;">${p.opmerkingen.map(o=>`<li>${escapeHtml(o)}</li>`).join('')}</ul>
+      </div>` : '';
+
+    const totalenHtml = isLaatste ? `
+      <table style="width:100%; margin-top:24px;">
+        <tr><td style="width:65%;"></td>
+          <td style="padding:4px 8px; text-align:right; color:#64748b;">Subtotaal excl. BTW</td>
+          <td style="padding:4px 8px; text-align:right; min-width:100px;">${eur(t.sub)}</td></tr>
+        ${t.btw9 ? `<tr><td></td><td style="padding:4px 8px; text-align:right; color:#64748b;">BTW 9%</td><td style="padding:4px 8px; text-align:right;">${eur(t.btw9)}</td></tr>`:''}
+        <tr><td></td>
+          <td style="padding:4px 8px; text-align:right; color:#64748b;">BTW 21%</td>
+          <td style="padding:4px 8px; text-align:right;">${eur(t.btw21)}</td></tr>
+        <tr><td></td>
+          <td style="padding:10px 8px; text-align:right; font-weight:700; border-top:2px solid var(--vr-black);">Totaal incl. BTW</td>
+          <td style="padding:10px 8px; text-align:right; font-weight:700; border-top:2px solid var(--vr-black); color:var(--vr-black);">${eur(t.totaalInc)}</td></tr>
+      </table>` : '';
+
+    const voetTekst = isLaatste ? (isOff
+      ? `<div style="margin-top:36px; font-size:13px;">${escapeHtml(state.settings.offerteTekst)}</div>
+         <div style="margin-top:18px; padding:12px; background:#fef9c3; border-left:4px solid var(--vr-yellow); border-radius:4px; font-size:12px;">
+           <strong>Digitaal akkoord geven?</strong> Klik in uw e-mail op de knop "Offerte digitaal ondertekenen" — geen printen, geen scannen, geen retour mailen.
+         </div>`
+      : `<div style="margin-top:36px; font-size:13px;">${escapeHtml(state.settings.factuurTekst)}<br/><strong>IBAN: ${escapeHtml(state.settings.bedrijf.iban)}</strong></div>`) : '';
+
+    // Bij ondertekende offerte: signature blok onderaan
+    const sigBlok = isOff && isLaatste && p.offerte?.ondertekend ? `
+      <div style="margin-top:18px; padding:14px; background:#dcfce7; border:1px solid #86efac; border-radius:4px; font-size:13px; color:#166534;">
+        <strong>Digitaal ondertekend</strong> op ${p.offerte.ondertekend} door ${p.offerte.ondertekendDoor||'klant'}.
+      </div>` : '';
+
+    return `
+      <div class="doc-page">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:32px;">
+          <div>
+            <img src="${LOGO_URL}" style="height:70px; width:auto;"/>
+            <div style="margin-top:12px; font-size:12px; color:#444;">
+              <div>${state.settings.bedrijf.adres}</div>
+              <div>${state.settings.bedrijf.pcplaats}</div>
+              <div style="margin-top:6px;">${state.settings.bedrijf.email} · ${state.settings.bedrijf.telefoon}</div>
+              <div>KvK ${state.settings.bedrijf.kvk} · BTW ${state.settings.bedrijf.btw}</div>
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:32px; font-weight:700; color:var(--vr-black);">${titel}</div>
+            <div style="font-size:13px; margin-top:8px;">Kenmerk: <strong>${p.nummer}</strong></div>
+            <div style="font-size:13px;">${state.settings.bedrijf.plaats}, ${nlDate(isOff ? p.offerteDatum : (p.factuurDatum||p.offerteDatum))}</div>
+            <div style="font-size:13px; color:#64748b; margin-top:8px;">Pagina ${idx+1} / ${totalPages}</div>
+          </div>
+        </div>
+
+        <div style="margin-bottom:24px; padding:12px 16px; background:#fafaf7; border-radius:6px; border-left:4px solid var(--vr-yellow);">
+          <div style="font-size:12px; color:#64748b; margin-bottom:4px;">Aan:</div>
+          <div style="font-weight:600;">${k.naam||''}</div>
+          <div style="font-size:13px;">${k.adres||''}<br/>${k.pcplaats||''}</div>
+        </div>
+
+        <div style="margin-bottom:16px;">
+          <div style="font-size:12px; color:#64748b;">Onderwerp:</div>
+          <div style="font-weight:600; font-size:16px;">${escapeHtml(p.onderwerp||'')}</div>
+        </div>
+
+        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+          <thead>
+            <tr style="background:var(--vr-black); color:var(--vr-yellow);">
+              <th style="padding:8px; text-align:left;">Omschrijving</th>
+              <th style="padding:8px; text-align:right; width:80px;">Aantal</th>
+              <th style="padding:8px; text-align:right; width:120px;">${isOff?state.settings.kolomOfferte:state.settings.kolomFactuur}</th>
+            </tr>
+          </thead>
+          <tbody>${regelsHtml}</tbody>
+        </table>
+
+        ${opmerkingenHtml}
+        ${totalenHtml}
+        ${voetTekst}
+        ${sigBlok}
+
+        <div style="position:absolute; bottom:15mm; left:20mm; right:20mm; font-size:10px; color:#94a3b8; text-align:center; border-top:1px solid #e2e8f0; padding-top:8px;">
+          ${state.settings.bedrijf.naam} · ${state.settings.bedrijf.adres}, ${state.settings.bedrijf.pcplaats} · KvK ${state.settings.bedrijf.kvk} · IBAN ${state.settings.bedrijf.iban}
+        </div>
+      </div>`;
+  }).join('<div style="height:24px;"></div>');
+
+  return `
+    <div class="no-print p-6 bg-white border-b flex items-center justify-between sticky top-0 z-10">
+      <div class="flex items-center gap-3">
+        <button data-nav="project" class="text-sm text-slate-500 hover:text-slate-900">← Terug</button>
+        <div class="border-l pl-3 flex gap-1">
+          <button data-action="switch-doc" data-doc="offerte" class="px-3 py-1.5 rounded text-sm ${isOff?'btn-primary':'border'}">Offerte</button>
+          <button data-action="switch-doc" data-doc="factuur" class="px-3 py-1.5 rounded text-sm ${!isOff?'btn-primary':'border'}">Factuur</button>
+        </div>
+      </div>
+      <div class="flex gap-2">
+        <button data-action="print" class="px-4 py-2 rounded border font-medium hover:bg-slate-50">Print / PDF</button>
+        <button data-action="${isOff?'mail-offerte':'mail-factuur'}" class="btn-accent px-4 py-2 rounded">Verstuur per e-mail</button>
+      </div>
+    </div>
+    <div class="py-8" style="background:#e2e8e0;">
+      ${pageHtml}
+    </div>`;
+}
+
+// --------------- KLANTEN ------------------------------------
+function viewKlanten(){
+  const rows = state.klanten.map(k => {
+    const projects = projectenVanKlant(k.id);
+    const omzet = projects.filter(p=>p.status==='Betaald').reduce((s,p)=>s+projectTotalen(p).sub,0);
+    return `<tr class="border-t hover:bg-slate-50 cursor-pointer" data-klant="${k.id}">
+      <td class="py-3 px-4 font-medium">${k.naam}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${k.contact||''}</td>
+      <td class="py-3 px-4 text-sm">${k.adres}, ${k.pcplaats}</td>
+      <td class="py-3 px-4 text-sm">${k.email}</td>
+      <td class="py-3 px-4 text-center">${projects.length}</td>
+      <td class="py-3 px-4 text-right">${eur(omzet)}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="p-8">
+    <div class="flex items-center justify-between mb-4">
+      <input type="text" placeholder="Zoeken..." class="border rounded px-3 py-2 w-96"/>
+      <button data-action="add-klant" class="btn-accent px-4 py-2 rounded">Klant toevoegen</button>
+    </div>
+    <div class="bg-white rounded-lg border overflow-hidden">
+      <table class="w-full text-sm">
+        <thead style="background:var(--vr-black); color:var(--vr-yellow)" class="text-left">
+          <tr><th class="py-2.5 px-4">Bedrijf / familie</th><th class="py-2.5 px-4">Contactpersoon</th><th class="py-2.5 px-4">Adres</th><th class="py-2.5 px-4">E-mail</th><th class="py-2.5 px-4 text-center">Projecten</th><th class="py-2.5 px-4 text-right">Omzet</th></tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+// --------------- KLANT DETAIL -------------------------------
+function viewKlantDetail() {
+  const k = state.klanten.find(x => x.id === state.currentKlantId);
+  if (!k) return viewKlanten();
+  const projects = projectenVanKlant(k.id);
+
+  // Statistieken
+  const aantalProjecten = projects.length;
+  const totaalOmzet = projects.filter(p=>p.status==='Betaald').reduce((s,p)=>s+projectTotalen(p).sub,0);
+  const openstaand = projects.filter(p=>p.status==='Factuur openstaand').reduce((s,p)=>s+projectTotalen(p).totaalInc,0);
+  const laatsteProject = projects.length ? projects.sort((a,b)=>(b.offerteDatum||'').localeCompare(a.offerteDatum||''))[0] : null;
+
+  const projectRows = projects.map(p => {
+    const t = projectTotalen(p);
+    return `<tr class="border-t hover:bg-slate-50 cursor-pointer" data-project="${p.id}">
+      <td class="py-2 px-3 font-medium">${p.nummer}</td>
+      <td class="py-2 px-3">${p.onderwerp}</td>
+      <td class="py-2 px-3 text-sm">${nlDate(p.offerteDatum)}</td>
+      <td class="py-2 px-3 text-right">${eur(t.totaalInc)}</td>
+      <td class="py-2 px-3"><span class="px-2 py-0.5 text-xs rounded-full ${badgeFor(p.status)}">${p.status}</span></td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" class="py-4 px-3 text-center text-slate-500 text-sm">Nog geen projecten voor deze klant.</td></tr>';
+
+  // Mail-historie van alle projecten van deze klant
+  const mailItems = [];
+  projects.forEach(p => {
+    (p.offerte?.mailLog||[]).forEach(m => mailItems.push({...m, project:p.nummer, type:'Offerte'}));
+    (p.factuur?.mailLog||[]).forEach(m => mailItems.push({...m, project:p.nummer, type:'Factuur'}));
+    if (p.offerte?.ondertekend) mailItems.push({ts:p.offerte.ondertekend, project:p.nummer, type:'Akkoord', status:'ondertekend door '+(p.offerte.ondertekendDoor||'klant')});
+  });
+  mailItems.sort((a,b)=>(b.ts||'').localeCompare(a.ts||''));
+  const mailLog = mailItems.length
+    ? mailItems.map(m=>`<div class="flex items-start gap-3 py-2 border-b border-slate-100 last:border-0 text-sm">
+        <span class="${m.type==='Akkoord'?'dot-online':'dot-online'} mt-1.5"></span>
+        <div class="flex-1">
+          <div><strong>${m.type}</strong> ${m.project} ${m.to?'naar '+m.to:''}</div>
+          <div class="text-xs text-slate-500">${m.ts} · ${m.subject||m.status||''}</div>
+        </div></div>`).join('')
+    : '<p class="text-sm text-slate-500">Nog geen activiteit.</p>';
+
+  return `<div class="p-8 space-y-6">
+    <div>
+      <button data-nav="klanten" class="text-sm text-slate-500 hover:text-slate-900">← Terug naar klanten</button>
+      <div class="flex items-start justify-between mt-1">
+        <div>
+          <h2 class="text-2xl font-bold" style="color:var(--vr-black)">${k.naam}</h2>
+          <p class="text-slate-600">${k.contact||''}</p>
+        </div>
+        <div class="flex gap-2">
+          <button data-action="mail-klant" class="px-4 py-2 rounded border font-medium hover:bg-slate-50">E-mail sturen</button>
+          <button data-action="nieuw-project-voor-klant" data-klant="${k.id}" class="btn-accent px-4 py-2 rounded">+ Nieuw project</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stats -->
+    <div class="grid grid-cols-4 gap-4">
+      ${kpiCard('Projecten', aantalProjecten, 'totaal')}
+      ${kpiCard('Omzet (betaald)', eur(totaalOmzet), 'historisch')}
+      ${kpiCard('Openstaand', eur(openstaand), 'wacht op betaling')}
+      ${kpiCard('Klant sinds', nlDate(k.sinds), '')}
+    </div>
+
+    <div class="grid grid-cols-3 gap-4">
+      <!-- Contactgegevens -->
+      <div class="bg-white rounded-lg border p-5">
+        <h3 class="font-semibold mb-3">Contactgegevens</h3>
+        <div class="space-y-3 text-sm">
+          <div><label class="block text-xs text-slate-500 mb-1">Naam / bedrijf</label>
+            <input data-klant-veld="naam" class="w-full border rounded px-2 py-2" value="${escapeHtml(k.naam)}"/></div>
+          <div><label class="block text-xs text-slate-500 mb-1">Contactpersoon</label>
+            <input data-klant-veld="contact" class="w-full border rounded px-2 py-2" value="${escapeHtml(k.contact||'')}"/></div>
+          <div><label class="block text-xs text-slate-500 mb-1">Adres</label>
+            <input data-klant-veld="adres" class="w-full border rounded px-2 py-2" value="${escapeHtml(k.adres||'')}"/></div>
+          <div><label class="block text-xs text-slate-500 mb-1">Postcode + plaats</label>
+            <input data-klant-veld="pcplaats" class="w-full border rounded px-2 py-2" value="${escapeHtml(k.pcplaats||'')}"/></div>
+          <div><label class="block text-xs text-slate-500 mb-1">E-mail</label>
+            <input type="email" data-klant-veld="email" class="w-full border rounded px-2 py-2" value="${escapeHtml(k.email||'')}"/></div>
+          <div><label class="block text-xs text-slate-500 mb-1">Telefoon</label>
+            <input data-klant-veld="telefoon" class="w-full border rounded px-2 py-2" value="${escapeHtml(k.telefoon||'')}"/></div>
+          <div><label class="block text-xs text-slate-500 mb-1">Interne opmerkingen</label>
+            <textarea data-klant-veld="opmerkingen" rows="3" class="w-full border rounded px-2 py-2">${escapeHtml(k.opmerkingen||'')}</textarea></div>
+        </div>
+      </div>
+
+      <!-- Projecten -->
+      <div class="col-span-2 bg-white rounded-lg border">
+        <div class="p-5 border-b">
+          <h3 class="font-semibold">Projecten van deze klant</h3>
+        </div>
+        <table class="w-full text-sm">
+          <thead style="background:#fafaf7" class="text-slate-600 text-left">
+            <tr><th class="py-2 px-3">Nummer</th><th class="py-2 px-3">Onderwerp</th><th class="py-2 px-3">Datum</th><th class="py-2 px-3 text-right">Totaal</th><th class="py-2 px-3">Status</th></tr>
+          </thead>
+          <tbody>${projectRows}</tbody>
+        </table>
+        ${laatsteProject ? `<div class="px-5 py-3 border-t text-xs text-slate-500">Laatste project: ${laatsteProject.nummer} — ${laatsteProject.onderwerp} (${nlDate(laatsteProject.offerteDatum)})</div>` : ''}
+      </div>
+    </div>
+
+    <!-- Mail & activiteitshistorie -->
+    <div class="bg-white rounded-lg border p-5">
+      <h3 class="font-semibold mb-3">Mail- en activiteitshistorie</h3>
+      ${mailLog}
+    </div>
+  </div>`;
+}
+
+// --------------- UREN ---------------------------------------
+function viewUren(){
+  const u = state.settings.uurprijs;
+  const rows = state.projecten.map(p => {
+    const k = klantOf(p);
+    const tot = projectTotalen(p);
+    return `<tr class="border-t">
+      <td class="py-3 px-4 font-medium">${p.nummer}</td>
+      <td class="py-3 px-4">${k.naam||''}</td>
+      <td class="py-3 px-4">${p.onderwerp}</td>
+      <td class="py-3 px-4 text-right">${tot.urenTot.toFixed(2)}</td>
+      <td class="py-3 px-4 text-right">${eur(tot.urenTot*u)}</td>
+    </tr>`;
+  }).join('');
+  const totaalUren = state.projecten.reduce((s,p)=>s+projectTotalen(p).urenTot,0);
+
+  return `<div class="p-8 space-y-6">
+    <div class="grid grid-cols-3 gap-4">
+      ${kpiCard('Uurprijs', eur(u), 'instellingen')}
+      ${kpiCard('Gecalculeerde uren', totaalUren.toFixed(2), 'alle projecten')}
+      ${kpiCard('Te verlonen', eur(totaalUren*u), 'totale calculatie')}
+    </div>
+    <div class="bg-white rounded-lg border overflow-hidden">
+      <div class="p-5 border-b flex items-center justify-between">
+        <h3 class="font-semibold">Urenoverzicht per project</h3>
+        <button class="btn-accent px-3 py-1.5 rounded text-sm">+ Uren toevoegen</button>
+      </div>
+      <table class="w-full text-sm">
+        <thead style="background:var(--vr-black); color:var(--vr-yellow)" class="text-left">
+          <tr><th class="py-2 px-4">Project</th><th class="py-2 px-4">Klant</th><th class="py-2 px-4">Onderwerp</th><th class="py-2 px-4 text-right">Uren</th><th class="py-2 px-4 text-right">Bedrag</th></tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+// --------------- MAIL & VERZENDING --------------------------
+function viewMail() {
+  const mail = state.settings.mail;
+  const dot = mail.actief ? '<span class="dot-online"></span>' : '<span class="dot-offline"></span>';
+
+  // Verzamel ALLE mailverzendingen
+  const allMails = [];
+  state.projecten.forEach(p => {
+    (p.offerte?.mailLog||[]).forEach(m => allMails.push({...m, project:p.nummer, type:'Offerte', projectId:p.id}));
+    (p.factuur?.mailLog||[]).forEach(m => allMails.push({...m, project:p.nummer, type:'Factuur', projectId:p.id}));
+  });
+  allMails.sort((a,b)=>(b.ts||'').localeCompare(a.ts||''));
+
+  const logRows = allMails.length ? allMails.map(m => `
+    <tr class="border-t">
+      <td class="py-2 px-3 text-sm">${m.ts}</td>
+      <td class="py-2 px-3"><span class="px-2 py-0.5 text-xs rounded ${m.type==='Offerte'?'badge-verzonden':'badge-openstaand'}">${m.type}</span></td>
+      <td class="py-2 px-3 text-sm"><button class="hover:underline" data-project="${m.projectId}">${m.project}</button></td>
+      <td class="py-2 px-3 text-sm">${m.to}</td>
+      <td class="py-2 px-3 text-sm">${m.subject||''}</td>
+      <td class="py-2 px-3 text-sm"><span class="text-green-700">● ${m.status}</span></td>
+    </tr>`).join('') : '<tr><td colspan="6" class="py-4 px-3 text-center text-slate-500 text-sm">Nog geen mails verzonden.</td></tr>';
+
+  return `<div class="p-8 space-y-6">
+    <!-- Status box -->
+    <div class="bg-white rounded-lg border p-5" style="border-top:3px solid var(--vr-yellow)">
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="flex items-center gap-2 mb-1">${dot}<span class="font-semibold">Mail-koppeling ${mail.actief?'actief':'offline'}</span></div>
+          <p class="text-sm text-slate-600">Offertes en facturen worden vanuit uw eigen mailserver verstuurd, met PDF-bijlage.</p>
+        </div>
+        <div class="text-right text-sm">
+          <div class="text-slate-500">Provider</div>
+          <div class="font-semibold">${mail.provider}</div>
+          <div class="text-xs text-slate-500 mt-1">Laatste sync: ${mail.lastSync} · ${mail.sendStatus}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-4">
+      <div class="bg-white rounded-lg border p-5">
+        <h3 class="font-semibold mb-4">SMTP-koppeling</h3>
+        <div class="grid grid-cols-2 gap-3 text-sm">
+          ${textField('settings.mail.provider', 'Provider', mail.provider)}
+          ${textField('settings.mail.smtp', 'SMTP-server', mail.smtp)}
+          ${numField('settings.mail.poort', 'Poort', mail.poort)}
+          ${textField('settings.mail.afzenderNaam', 'Afzendernaam', mail.afzenderNaam)}
+          ${textField('settings.mail.afzenderEmail', 'Afzender e-mail', mail.afzenderEmail)}
+          ${textField('settings.mail.bcc', 'Standaard BCC (archief)', mail.bcc)}
+        </div>
+        <div class="flex items-center gap-2 mt-4">
+          <label class="flex items-center gap-2 text-sm">
+            <input type="checkbox" ${mail.actief?'checked':''} data-toggle="settings.mail.actief"/>
+            Koppeling actief
+          </label>
+          <button data-action="test-mail" class="ml-auto px-3 py-1.5 rounded border text-sm hover:bg-slate-50">Verbinding testen</button>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-lg border p-5">
+        <h3 class="font-semibold mb-3">Wat de koppeling doet</h3>
+        <ul class="text-sm space-y-2 text-slate-700">
+          <li class="flex items-start gap-2"><span style="color:var(--vr-yellow)" class="mt-0.5">●</span><span>Offertes en facturen versturen vanuit uw eigen e-mailadres met PDF-bijlage</span></li>
+          <li class="flex items-start gap-2"><span style="color:var(--vr-yellow)" class="mt-0.5">●</span><span>Akkoord-link toevoegen voor digitaal ondertekenen</span></li>
+          <li class="flex items-start gap-2"><span style="color:var(--vr-yellow)" class="mt-0.5">●</span><span>Automatisch BCC naar archiefadres voor administratie</span></li>
+          <li class="flex items-start gap-2"><span style="color:var(--vr-yellow)" class="mt-0.5">●</span><span>Automatische betalingsherinneringen bij vervallen facturen</span></li>
+          <li class="flex items-start gap-2"><span style="color:var(--vr-yellow)" class="mt-0.5">●</span><span>Statusupdates terugkoppelen: afgeleverd, geopend, fout</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Templates -->
+    <div class="bg-white rounded-lg border p-5">
+      <h3 class="font-semibold mb-4">E-mailtemplates</h3>
+      <div class="space-y-4 text-sm">
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Template — offerte</label>
+          <textarea data-setting="settings.mail.templateOfferte" rows="5" class="w-full border rounded px-2 py-2 font-mono text-xs">${escapeHtml(mail.templateOfferte)}</textarea>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Template — factuur</label>
+          <textarea data-setting="settings.mail.templateFactuur" rows="5" class="w-full border rounded px-2 py-2 font-mono text-xs">${escapeHtml(mail.templateFactuur)}</textarea>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Template — herinnering</label>
+          <textarea data-setting="settings.mail.templateHerinnering" rows="4" class="w-full border rounded px-2 py-2 font-mono text-xs">${escapeHtml(mail.templateHerinnering)}</textarea>
+        </div>
+        <p class="text-xs text-slate-500">Beschikbare variabelen: <code>{klant}</code> <code>{onderwerp}</code> <code>{nummer}</code> <code>{totaal}</code> <code>{vervaldatum}</code> <code>{iban}</code> <code>{betaling}</code> <code>{bedrijf}</code></p>
+      </div>
+    </div>
+
+    <!-- Verzendlog -->
+    <div class="bg-white rounded-lg border overflow-hidden">
+      <div class="p-5 border-b">
+        <h3 class="font-semibold">Verzendlog (alle e-mails)</h3>
+      </div>
+      <table class="w-full text-sm">
+        <thead style="background:#fafaf7" class="text-slate-600 text-left">
+          <tr>
+            <th class="py-2 px-3">Datum/tijd</th>
+            <th class="py-2 px-3">Type</th>
+            <th class="py-2 px-3">Project</th>
+            <th class="py-2 px-3">Ontvanger</th>
+            <th class="py-2 px-3">Onderwerp</th>
+            <th class="py-2 px-3">Status</th>
+          </tr>
+        </thead>
+        <tbody>${logRows}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+// --------------- INSTELLINGEN -------------------------------
+function viewInstellingen(){
+  const s = state.settings;
+  return `<div class="p-8 max-w-4xl space-y-6">
+    <div class="bg-white rounded-lg border p-6">
+      <h3 class="font-semibold mb-4">Bedrijfsgegevens</h3>
+      <div class="grid grid-cols-2 gap-4 text-sm">
+        ${textField('settings.bedrijf.naam','Bedrijfsnaam', s.bedrijf.naam)}
+        ${textField('settings.bedrijf.adres','Adres', s.bedrijf.adres)}
+        ${textField('settings.bedrijf.pcplaats','Postcode + plaats', s.bedrijf.pcplaats)}
+        ${textField('settings.bedrijf.plaats','Vestigingsplaats', s.bedrijf.plaats)}
+        ${textField('settings.bedrijf.email','E-mail', s.bedrijf.email)}
+        ${textField('settings.bedrijf.telefoon','Telefoon', s.bedrijf.telefoon)}
+        ${textField('settings.bedrijf.kvk','KvK', s.bedrijf.kvk)}
+        ${textField('settings.bedrijf.btw','BTW-nummer', s.bedrijf.btw)}
+        ${textField('settings.bedrijf.iban','IBAN', s.bedrijf.iban)}
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg border p-6">
+      <h3 class="font-semibold mb-4">Calculatie</h3>
+      <div class="grid grid-cols-3 gap-4 text-sm">
+        ${numField('settings.uurprijs','Uurprijs (€)', s.uurprijs)}
+        ${numField('settings.btwRates.laag','BTW laag (decimaal)', s.btwRates.laag)}
+        ${numField('settings.btwRates.hoog','BTW hoog (decimaal)', s.btwRates.hoog)}
+        ${numField('settings.regelsPerPagina','Regels per pagina', s.regelsPerPagina)}
+        ${textField('settings.kolomOfferte','Kolomnaam offerte', s.kolomOfferte)}
+        ${textField('settings.kolomFactuur','Kolomnaam factuur', s.kolomFactuur)}
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg border p-6">
+      <h3 class="font-semibold mb-4">Standaardteksten</h3>
+      <div class="space-y-4 text-sm">
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Tekst onderaan offerte</label>
+          <textarea data-setting="settings.offerteTekst" rows="2" class="w-full border rounded px-2 py-2">${escapeHtml(s.offerteTekst)}</textarea>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">Tekst onderaan factuur</label>
+          <textarea data-setting="settings.factuurTekst" rows="2" class="w-full border rounded px-2 py-2">${escapeHtml(s.factuurTekst)}</textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg border p-6">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-semibold">Mail-koppeling</h3>
+        <button data-nav="mail" class="text-sm hover:underline" style="color:var(--vr-black)">Mail-instellingen openen →</button>
+      </div>
+      <p class="text-sm text-slate-600">Provider: <strong>${s.mail.provider}</strong> · Afzender: ${s.mail.afzenderEmail} · ${s.mail.actief?'Actief':'Offline'}</p>
+    </div>
+
+    <div class="flex justify-end">
+      <button data-action="save-settings" class="btn-accent px-5 py-2 rounded">Opslaan</button>
+    </div>
+  </div>`;
+}
+function textField(path,label,val){
+  return `<div><label class="block text-xs text-slate-500 mb-1">${label}</label><input data-setting="${path}" class="w-full border rounded px-2 py-2" value="${escapeHtml(val||'')}"/></div>`;
+}
+function numField(path,label,val){
+  return `<div><label class="block text-xs text-slate-500 mb-1">${label}</label><input type="number" step="0.01" data-setting="${path}" class="w-full border rounded px-2 py-2" value="${val||''}"/></div>`;
+}
+
+// --------------- PUBLIC SIGN PAGE ---------------------------
+function viewSignPublic() {
+  const p = state.projecten.find(x => x.id === state.currentProjectId);
+  if (!p) return '<p class="p-8">Offerte niet gevonden.</p>';
+  const k = klantOf(p);
+  const t = projectTotalen(p);
+  const isOndertekend = !!p.offerte?.ondertekend;
+
+  return `
+  <div class="min-h-screen" style="background:#1a1a1a;">
+    <div class="max-w-3xl mx-auto py-10 px-6">
+      <div class="bg-white rounded-xl shadow-2xl overflow-hidden">
+        <div class="p-8" style="background:#fafaf7; border-bottom:4px solid var(--vr-yellow);">
+          <img src="${LOGO_URL}" style="height:60px"/>
+          <div class="mt-4 text-sm text-slate-600">${state.settings.bedrijf.adres} · ${state.settings.bedrijf.pcplaats} · ${state.settings.bedrijf.telefoon}</div>
+        </div>
+
+        <div class="p-8">
+          <h2 class="text-2xl font-bold mb-1" style="color:var(--vr-black)">Digitaal akkoord op offerte</h2>
+          <p class="text-slate-600 mb-6">Beste ${escapeHtml(k.contact||k.naam)}, controleer de offerte en geef hieronder uw akkoord.</p>
+
+          <div class="border rounded-lg overflow-hidden mb-6">
+            <div class="p-4 bg-slate-50 border-b">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="text-xs text-slate-500">Offerte</div>
+                  <div class="font-semibold">${p.nummer} — ${escapeHtml(p.onderwerp)}</div>
+                </div>
+                <div class="text-right">
+                  <div class="text-xs text-slate-500">Totaalbedrag incl. BTW</div>
+                  <div class="text-2xl font-bold" style="color:var(--vr-black)">${eur(t.totaalInc)}</div>
+                </div>
+              </div>
+            </div>
+            <div class="p-4 text-sm">
+              <div class="font-medium mb-2">Werkzaamheden:</div>
+              <ul class="space-y-1 text-slate-700">
+                ${p.regels.slice(0,6).map(r=>`<li>• ${escapeHtml((r.omschrijving||'').split('\n')[0])}</li>`).join('')}
+                ${p.regels.length>6?`<li class="text-slate-500">... en ${p.regels.length-6} meer (zie PDF)</li>`:''}
+              </ul>
+            </div>
+          </div>
+
+          ${isOndertekend ? `
+            <div class="p-5 rounded-lg" style="background:#dcfce7; border:1px solid #86efac; color:#166534;">
+              <div class="font-semibold mb-1">Akkoord ontvangen</div>
+              <div class="text-sm">Deze offerte is digitaal ondertekend op ${p.offerte.ondertekend} door ${p.offerte.ondertekendDoor||'klant'}.</div>
+            </div>
+          ` : `
+            <div class="mb-4">
+              <label class="block text-sm font-medium mb-2">Uw naam (voor de akkoordverklaring):</label>
+              <input id="sign-name" class="w-full border rounded px-3 py-2" placeholder="Voor- en achternaam" value="${escapeHtml(k.contact||'')}"/>
+            </div>
+            <div class="mb-4">
+              <label class="block text-sm font-medium mb-2">Plaats uw handtekening hieronder:</label>
+              <canvas id="sign-canvas" width="600" height="160"></canvas>
+              <div class="flex items-center justify-between mt-2">
+                <button data-action="clear-sign" class="text-sm text-slate-500 hover:text-slate-900">Handtekening wissen</button>
+                <div class="text-xs text-slate-500">Door op "Akkoord geven" te klikken, gaat u akkoord met deze offerte en de bijbehorende voorwaarden.</div>
+              </div>
+            </div>
+            <button data-action="confirm-sign" class="btn-accent w-full py-3 rounded text-lg">Offerte digitaal ondertekenen</button>
+          `}
+
+          <div class="mt-6 pt-6 border-t text-center">
+            <button data-action="exit-sign" class="text-sm text-slate-500 hover:text-slate-900 underline">← Terug naar de demo (alleen voor Kas)</button>
+          </div>
+        </div>
+
+        <div class="p-5 text-xs text-slate-500 text-center" style="background:#fafaf7;">
+          Beveiligde verbinding · Deze pagina is uniek per offerte · ${state.settings.bedrijf.naam}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+let signDrawing = false;
+function bindSignCanvas() {
+  const c = document.getElementById('sign-canvas');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
+  const start = e => { signDrawing = true; const r = c.getBoundingClientRect();
+    const x = (e.touches?e.touches[0].clientX:e.clientX) - r.left;
+    const y = (e.touches?e.touches[0].clientY:e.clientY) - r.top;
+    ctx.beginPath(); ctx.moveTo(x,y); };
+  const move = e => { if (!signDrawing) return; const r = c.getBoundingClientRect();
+    const x = (e.touches?e.touches[0].clientX:e.clientX) - r.left;
+    const y = (e.touches?e.touches[0].clientY:e.clientY) - r.top;
+    ctx.lineTo(x,y); ctx.stroke();
+    if (e.touches) e.preventDefault(); };
+  const end = () => { signDrawing = false; };
+  c.addEventListener('mousedown', start);
+  c.addEventListener('mousemove', move);
+  c.addEventListener('mouseup', end);
+  c.addEventListener('mouseleave', end);
+  c.addEventListener('touchstart', start, {passive:false});
+  c.addEventListener('touchmove',  move,  {passive:false});
+  c.addEventListener('touchend',   end);
+}
+
+// --------------- MAIL MODAL ---------------------------------
+function openMailModal(type) {
+  const p = state.projecten.find(x => x.id === state.currentProjectId);
+  if (!p) return;
+  const k = klantOf(p);
+  const t = projectTotalen(p);
+  const isOff = type === 'offerte';
+
+  // template invullen
+  const tpl = isOff ? state.settings.mail.templateOfferte : state.settings.mail.templateFactuur;
+  let body = tpl
+    .replace(/{klant}/g, k.naam||'')
+    .replace(/{onderwerp}/g, p.onderwerp||'')
+    .replace(/{nummer}/g, p.nummer)
+    .replace(/{totaal}/g, eur(t.totaalInc))
+    .replace(/{iban}/g, state.settings.bedrijf.iban)
+    .replace(/{betaling}/g, state.settings.factuurTekst)
+    .replace(/{bedrijf}/g, state.settings.bedrijf.naam);
+
+  const onderwerp = isOff
+    ? `Offerte ${p.nummer} — ${p.onderwerp}`
+    : `Factuur ${p.nummer} — ${p.onderwerp}`;
+
+  const akkoordRegel = isOff
+    ? `\n\n--- DIGITAAL AKKOORD ---\nU kunt de offerte direct online ondertekenen via deze persoonlijke link:\nhttps://vanrooijbouw.nl/offerte/${p.id}/akkoord`
+    : '';
+
+  const modal = document.createElement('div');
+  modal.className = 'no-print fixed inset-0 bg-black/50 flex items-center justify-center z-50';
+  modal.innerHTML = `
+    <div class="bg-white rounded-xl shadow-2xl w-full max-w-2xl">
+      <div class="p-5 border-b flex items-center justify-between">
+        <div>
+          <h3 class="font-semibold">${isOff?'Offerte':'Factuur'} versturen per e-mail</h3>
+          <div class="text-xs text-slate-500 mt-1">Via ${state.settings.mail.provider} · ${state.settings.mail.afzenderEmail}</div>
+        </div>
+        <button data-action="close-modal" class="text-slate-500 hover:text-slate-900 text-xl">×</button>
+      </div>
+      <div class="p-5 space-y-3 text-sm">
+        <div><label class="block text-xs text-slate-500 mb-1">Aan</label><input class="w-full border rounded px-2 py-2" value="${k.email||''}"/></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="block text-xs text-slate-500 mb-1">CC</label><input class="w-full border rounded px-2 py-2" value="${state.settings.bedrijf.email}"/></div>
+          <div><label class="block text-xs text-slate-500 mb-1">BCC (archief)</label><input class="w-full border rounded px-2 py-2" value="${state.settings.mail.bcc}"/></div>
+        </div>
+        <div><label class="block text-xs text-slate-500 mb-1">Onderwerp</label><input class="w-full border rounded px-2 py-2" value="${escapeHtml(onderwerp)}"/></div>
+        <div><label class="block text-xs text-slate-500 mb-1">Bericht</label><textarea rows="9" class="w-full border rounded px-2 py-2">${escapeHtml(body + akkoordRegel)}</textarea></div>
+        <div class="flex items-center gap-2 px-3 py-2 bg-slate-50 border rounded">
+          <span class="text-sm" style="color:var(--vr-black)"><strong>Bijlage:</strong></span>
+          <span class="text-sm">${isOff?'Offerte':'Factuur'}_${p.nummer}.pdf <span class="text-slate-500">— wordt automatisch gegenereerd</span></span>
+        </div>
+      </div>
+      <div class="p-5 border-t flex justify-end gap-2">
+        <button data-action="close-modal" class="px-4 py-2 rounded border">Annuleren</button>
+        <button data-action="send-mail" data-type="${type}" class="btn-accent px-4 py-2 rounded">Verzenden</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-action]'); if (!a) return;
+    const act = a.dataset.action;
+    if (act==='close-modal') modal.remove();
+    if (act==='send-mail') {
+      const ts = new Date().toLocaleString('nl-NL');
+      const logEntry = {ts, to:k.email, subject:onderwerp, status:'verzonden'};
+      if (isOff) {
+        p.offerte = p.offerte || {mailLog:[]};
+        p.offerte.mailLog.push(logEntry);
+        p.offerte.verzonden = today();
+        if (p.status === 'Concept') p.status = 'Offerte verzonden';
+      } else {
+        p.factuur = p.factuur || {mailLog:[]};
+        p.factuur.mailLog.push(logEntry);
+        p.factuur.verzonden = today();
+        if (!p.factuurDatum) p.factuurDatum = today();
+        if (p.status !== 'Betaald') p.status = 'Factuur openstaand';
+      }
+      state.settings.mail.lastSync = ts;
+      save();
+      modal.remove();
+      showToast(`${isOff?'Offerte':'Factuur'} verzonden naar ${k.email}`);
+      render();
+    }
+  });
+}
+
+function showToast(msg) {
+  const t = document.createElement('div');
+  t.className = 'fixed top-6 right-6 px-5 py-3 rounded-lg shadow-lg z-50';
+  t.style.background = 'var(--vr-black)';
+  t.style.color = 'var(--vr-yellow)';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(), 2800);
+}
+
+// --------------- EVENT BINDING ------------------------------
+function bindEvents() {
+  document.querySelectorAll('[data-nav]').forEach(b => b.addEventListener('click', () => {
+    const v = b.dataset.nav;
+    if (v === 'project' && state.currentProjectId) go('project');
+    else go(v);
+  }));
+
+  const login = document.getElementById('login-btn');
+  if (login) login.addEventListener('click', () => {
+    const email = document.getElementById('login-email').value;
+    state.user = { email, naam: 'Van Rooij Bouwbedrijf B.V.' };
+    save(); go('dashboard');
+  });
+
+  // project of klant openen via data-attribute
+  document.querySelectorAll('[data-project]').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
+    go('project', {projectId: b.dataset.project});
+  }));
+  document.querySelectorAll('[data-klant]').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
+    if (b.dataset.action === 'nieuw-project-voor-klant') return; // andere actie
+    go('klant', {klantId: b.dataset.klant});
+  }));
+
+  document.querySelectorAll('[data-action]').forEach(b => b.addEventListener('click', e => {
+    const act = b.dataset.action;
+    const p = state.projecten.find(x => x.id === state.currentProjectId);
+
+    if (act === 'logout') { state.user = null; save(); go('login'); }
+    if (act === 'nieuw-project') {
+      const id = 'p' + Date.now();
+      const num = '2026-' + String(Math.floor(Math.random()*900)+24).padStart(3,'0');
+      state.projecten.unshift({
+        id, nummer: num, klantId: state.klanten[0]?.id, onderwerp: 'Nieuw project',
+        offerteDatum: today(), factuurDatum: '', status: 'Concept',
+        regels: [], opmerkingen: [], offerte:{mailLog:[]}, factuur:{mailLog:[]}
+      });
+      go('project', {projectId: id});
+    }
+    if (act === 'nieuw-project-voor-klant') {
+      const id = 'p' + Date.now();
+      const num = '2026-' + String(Math.floor(Math.random()*900)+24).padStart(3,'0');
+      state.projecten.unshift({
+        id, nummer: num, klantId: b.dataset.klant, onderwerp: 'Nieuw project',
+        offerteDatum: today(), factuurDatum: '', status: 'Concept',
+        regels: [], opmerkingen: [], offerte:{mailLog:[]}, factuur:{mailLog:[]}
+      });
+      go('project', {projectId: id});
+    }
+    if (act === 'open-offerte') { state.docView = 'offerte'; go('document'); }
+    if (act === 'open-factuur') { state.docView = 'factuur'; go('document'); }
+    if (act === 'switch-doc')   { state.docView = b.dataset.doc; save(); render(); }
+    if (act === 'print')        { window.print(); }
+    if (act === 'mail-offerte') { openMailModal('offerte'); }
+    if (act === 'mail-factuur') { openMailModal('factuur'); }
+    if (act === 'mail-klant')   {
+      const k = state.klanten.find(x=>x.id===state.currentKlantId);
+      showToast(`Mailmodus voor ${k.naam} (in productie: vrije e-mail aan klant)`);
+    }
+    if (act === 'add-regel' && p) { p.regels.push({omschrijving:'', aantal:1, inkoop:0, verkoop:0, btw:0.21, uren:0}); save(); render(); }
+    if (act === 'del-regel' && p) { p.regels.splice(+b.dataset.regel,1); save(); render(); }
+    if (act === 'add-opm' && p)   { p.opmerkingen.push(''); save(); render(); }
+    if (act === 'del-opm' && p)   { p.opmerkingen.splice(+b.dataset.opm,1); save(); render(); }
+    if (act === 'add-klant')      {
+      const id = 'k'+Date.now();
+      state.klanten.push({id, naam:'Nieuwe klant', contact:'', adres:'', pcplaats:'', email:'', telefoon:'', sinds:today(), opmerkingen:''});
+      go('klant', {klantId: id});
+    }
+    if (act === 'save-settings')  { save(); showToast('Instellingen opgeslagen'); }
+    if (act === 'test-mail')      { showToast(`Testverbinding met ${state.settings.mail.smtp} geslaagd`); }
+    if (act === 'open-sign')      { go('sign'); }
+    if (act === 'exit-sign')      { go('project'); }
+    if (act === 'copy-sign-link') {
+      const link = `https://vanrooijbouw.nl/offerte/${state.currentProjectId}/akkoord`;
+      navigator.clipboard?.writeText(link);
+      showToast(`Akkoord-link gekopieerd: ${link}`);
+    }
+    if (act === 'clear-sign') {
+      const c = document.getElementById('sign-canvas');
+      if (c) c.getContext('2d').clearRect(0,0,c.width,c.height);
+    }
+    if (act === 'confirm-sign' && p) {
+      const naam = document.getElementById('sign-name')?.value || klantOf(p).contact || klantOf(p).naam;
+      const ts = new Date().toLocaleString('nl-NL');
+      p.offerte.ondertekend = ts;
+      p.offerte.ondertekendDoor = naam;
+      p.status = 'Offerte akkoord';
+      save();
+      showToast(`Offerte ondertekend door ${naam}`);
+      setTimeout(()=>render(), 500);
+    }
+  }));
+
+  document.querySelectorAll('[data-regel]').forEach(inp => inp.addEventListener('input', () => {
+    const p = state.projecten.find(x => x.id === state.currentProjectId); if (!p) return;
+    const i = +inp.dataset.regel, v = inp.dataset.veld;
+    let val = inp.value;
+    if (['aantal','inkoop','verkoop','uren','btw'].includes(v)) val = parseFloat(val) || 0;
+    p.regels[i][v] = val;
+    save();
+    if (['aantal','inkoop','verkoop','uren','btw'].includes(v)) render();
+  }));
+
+  document.querySelectorAll('[data-opm]').forEach(inp => inp.addEventListener('input', () => {
+    if (inp.tagName !== 'INPUT') return;
+    const p = state.projecten.find(x => x.id === state.currentProjectId); if (!p) return;
+    p.opmerkingen[+inp.dataset.opm] = inp.value; save();
+  }));
+
+  document.querySelectorAll('[data-veld]').forEach(inp => inp.addEventListener('change', () => {
+    const p = state.projecten.find(x => x.id === state.currentProjectId); if (!p) return;
+    p[inp.dataset.veld] = inp.value; save(); render();
+  }));
+
+  document.querySelectorAll('[data-klant-veld]').forEach(inp => inp.addEventListener('input', () => {
+    const k = state.klanten.find(x => x.id === state.currentKlantId); if (!k) return;
+    k[inp.dataset.klantVeld] = inp.value; save();
+  }));
+
+  document.querySelectorAll('[data-setting]').forEach(inp => inp.addEventListener('input', () => {
+    const path = inp.dataset.setting.split('.');
+    let obj = state; for (let i=0; i<path.length-1; i++) obj = obj[path[i]];
+    let val = inp.value;
+    if (inp.type === 'number') val = parseFloat(val) || 0;
+    obj[path[path.length-1]] = val;
+    save();
+  }));
+
+  document.querySelectorAll('[data-toggle]').forEach(inp => inp.addEventListener('change', () => {
+    const path = inp.dataset.toggle.split('.');
+    let obj = state; for (let i=0; i<path.length-1; i++) obj = obj[path[i]];
+    obj[path[path.length-1]] = inp.checked;
+    save(); render();
+  }));
+}
+
+render();
+</script>
+</body>
+</html>
